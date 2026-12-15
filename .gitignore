@@ -1,0 +1,32 @@
+# dependencies and build output
+node_modules/
+dist/
+dist-ssr/
+.vite/
+coverage/
+*.tsbuildinfo
+
+# debug run logs written by the dev server (logs/run-*.json)
+logs/
+
+# logs and temp files
+*.log
+npm-debug.log*
+*.tmp
+*.local
+
+# environment / secrets
+.env
+.env.*
+
+# editors and OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# reference documents (third-party PDFs, extracted text, concept page) stay local
+docs/
