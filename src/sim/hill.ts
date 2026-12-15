@@ -281,3 +281,57 @@ export function landingAtDistance(hill: Hill, d: number): PPoint | null {
   }
   return null;
 }
+
+/**
+ * A fictional hill derived from the FIS Jumping Hills Construction Norm 2018: from the K point
+ * distance w and the steepness h/n (default: middle of the allowed band) follow the table angle,
+ * landing angles, K/P/L points, HS = w / 0.9, and the radii from the centrifugal limits.
+ * Rules the norm only describes in words (beta, rL) are set as validated on Park City K120.
+ */
+export function specFromNorm(name: string, w: number, opts: { hn?: number; gamma?: number } = {}): HillSpec {
+  const G = 9.81;
+  const hs = Math.round(w / 0.9);
+  const hnLo = w / 800 + 0.4, hnHi = w / 1000 + 0.48;
+  const hn = opts.hn ?? (hnLo + hnHi) / 2;
+  const v0e = 19.2 + 0.053 * w;
+  const c = w / 1.005, th = Math.atan(hn);
+  const n = c * Math.cos(th), h = c * Math.sin(th);
+  const beta = Math.min(th / DEG + 5.5, 35.5);
+  const betaP = Math.min(beta + 2, 37);
+  const betaL = beta - 2.2;
+  const b = beta * DEG, bl = betaL * DEG;
+  // rL such that the point of the arc where the slope is betaL lies at the distance HS
+  const distL = (rL: number) => {
+    const x = n + rL * (Math.sin(b) - Math.sin(bl)), z = -h + rL * (Math.cos(b) - Math.cos(bl));
+    return distanceOf(x, z);
+  };
+  let lo = 20, hi = 5000;
+  for (let i = 0; i < 60; i++) {
+    const m = (lo + hi) / 2;
+    if (distL(m) < hs) lo = m;
+    else hi = m;
+  }
+  const rL = (lo + hi) / 2;
+  return {
+    name,
+    w,
+    hs,
+    alpha: w / 30 + 7.4,
+    gamma: opts.gamma ?? (w >= 90 ? 35 : 33),
+    beta,
+    betaP,
+    betaL,
+    h,
+    n,
+    rL,
+    l1: (betaP - beta) * DEG * rL,
+    l2: (beta - betaL) * DEG * rL,
+    r1: (v0e * v0e) / (0.7 * G),
+    r2: ((v0e + 3) * (v0e + 3)) / (0.8 * G),
+    t: 0.25 * v0e,
+    s: 0.02 * w + 0.6,
+    // FIS metre value: 2.0 on normal hills, 1.8 on large hills (HS 110+)
+    pointsPerMeter: hs >= 110 ? 1.8 : 2.0,
+    inrunFrictionDeg: 1,
+  };
+}

@@ -31,6 +31,7 @@ export interface RunLog {
   version: 1;
   started: string;
   hill: string;
+  hillId?: string;
   seed: number;
   wind: number;
   gate: number;
@@ -54,7 +55,7 @@ export class RunLogger {
   private saved = false;
   last: RunLog | null = null;
 
-  start(meta: Pick<RunLog, 'hill' | 'seed' | 'wind' | 'gate' | 'gateS' | 'mouseSens'>) {
+  start(meta: Pick<RunLog, 'hill' | 'hillId' | 'seed' | 'wind' | 'gate' | 'gateS' | 'mouseSens'>) {
     this.finish();
     this.t0 = performance.now();
     this.stepIdx = 0;

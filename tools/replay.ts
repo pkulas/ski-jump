@@ -2,7 +2,7 @@
 // Usage: npm run replay -- logs/run-....json   (no argument: the newest log)
 import fs from 'node:fs';
 import path from 'node:path';
-import { PARK_CITY } from '../src/sim/hill';
+import { HILLS } from '../src/sim/hills';
 import { designHill } from '../src/sim/design';
 import { JumpSim } from '../src/sim/jump';
 import type { RunLog } from '../src/debug/runlog';
@@ -10,7 +10,8 @@ import type { RunLog } from '../src/debug/runlog';
 const dir = path.resolve('logs');
 const file = process.argv[2] ?? path.join(dir, fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort().pop()!);
 const log = JSON.parse(fs.readFileSync(file, 'utf8')) as RunLog;
-const D = designHill(PARK_CITY);
+const hd = HILLS.find((h) => h.id === log.hillId) ?? HILLS.find((h) => h.spec.name === log.hill) ?? HILLS[0];
+const D = designHill(hd.spec);
 const sim = new JumpSim(D.hill, { gateS: log.gateS, wind: log.wind, seed: log.seed });
 const byStep = new Map(log.steps.map((s) => [s[0], s]));
 const last = log.frames.length ? log.frames[log.frames.length - 1].step : 0;

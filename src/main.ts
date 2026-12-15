@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { PARK_CITY } from './sim/hill';
-import { designHill } from './sim/design';
+import type { Hill } from './sim/hill';
+import { DesignedHill, designHill } from './sim/design';
+import { HILLS, HillDef, hillById } from './sim/hills';
 import { AOA_BALANCE, DT, FORM_TIME, JumpSim } from './sim/jump';
 import { Rng } from './sim/rng';
 import { scoreJump } from './sim/scoring';
@@ -8,12 +9,54 @@ import { World } from './render/world';
 import { Jumper, POSES, Pose, lerpPose } from './render/jumper';
 import { Hud } from './ui/hud';
 import { RunLogger } from './debug/runlog';
+import { loadSettings, recordsStorage, saveSettings } from './game/settings';
+import { Records, localStamp, windBand } from './game/records';
+import { Menu } from './ui/menu';
 
-const designed = designHill(PARK_CITY);
-const hill = designed.hill;
-const world = new World(hill, designed.gates);
+const settings = loadSettings();
+const records = new Records(recordsStorage());
+const GATE_COUNT = 20, DEFAULT_GATE = 10;
+const designCache = new Map<string, DesignedHill>();
+let def!: HillDef;
+let designed!: DesignedHill;
+let hill!: Hill;
+let world!: World;
 const jumper = new Jumper();
-world.scene.add(jumper.root);
+
+function disposeScene(o: THREE.Object3D) {
+  o.traverse((c) => {
+    const m = c as THREE.Mesh;
+    m.geometry?.dispose();
+    const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
+    for (const mat of mats) {
+      (mat as THREE.MeshStandardMaterial).map?.dispose();
+      mat.dispose();
+    }
+  });
+}
+
+function gateOf(id: string): number {
+  const g = settings.gates[id];
+  return Number.isInteger(g) && g >= 1 && g <= GATE_COUNT ? g : DEFAULT_GATE;
+}
+
+/** builds the hill's profile and scene (cached profile; the scene is rebuilt) */
+function loadHill(id: string) {
+  def = hillById(id);
+  settings.hill = def.id;
+  saveSettings(settings);
+  if (!designCache.has(def.id)) designCache.set(def.id, designHill(def.spec, GATE_COUNT, DEFAULT_GATE));
+  designed = designCache.get(def.id)!;
+  hill = designed.hill;
+  if (world) {
+    world.scene.remove(jumper.root);
+    disposeScene(world.scene);
+  }
+  world = new World(hill, designed.gates);
+  world.scene.add(jumper.root);
+  gate = gateOf(def.id);
+  resetSim();
+}
 
 const canvas = document.getElementById('c') as HTMLCanvasElement;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -36,55 +79,44 @@ let eventT = 0;
 const logger = new RunLogger();
 
 // ------------------------------------------------------------------ game state
-let gate = designed.defaultGate;
+let gate = DEFAULT_GATE;
 let jumpNo = 0;
 let sim: JumpSim;
 let wind = 0;
 let seed = 1;
 let resultShownAt = -1;
+/** a training session is running (the pause menu can resume it) */
+let inTraining = false;
 type CamMode = 'side' | 'behind';
 const CAM_MODES: CamMode[] = ['side', 'behind'];
 const CAM_NAMES: Record<CamMode, string> = { side: 'z boku', behind: 'zza skoczka' };
+// the side camera is always the starting view
 let camMode: CamMode = 'side';
 /** camera distance multiplier, mouse wheel */
-let zoom = 1;
 const ZOOM_MIN = 0.45, ZOOM_MAX = 2.2;
-try {
-  // the side camera is always the starting view; only the zoom and the gate are remembered
-  const g = Number(localStorage.getItem('sj-gate'));
-  if (Number.isInteger(g) && g >= 1 && g <= designed.gates.length) gate = g;
-  const z = Number(localStorage.getItem('sj-zoom'));
-  if (z >= ZOOM_MIN && z <= ZOOM_MAX) zoom = z;
-} catch {
-  /* storage unavailable */
-}
+let zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, settings.zoom || 1));
 function saveCam() {
-  try {
-    localStorage.setItem('sj-zoom', String(zoom));
-    localStorage.setItem('sj-gate', String(gate));
-  } catch {
-    /* storage unavailable */
-  }
+  settings.zoom = zoom;
+  settings.gates[def.id] = gate;
+  saveSettings(settings);
 }
 const MOUSE_SENS = 0.07; // deg of angle of attack per pixel
 /** mouse up or left = lean back (raise the skis), down or right = lean forward; key I inverts */
-let invertMouse = false;
-try {
-  invertMouse = localStorage.getItem('sj-invert') === '1';
-} catch {
-  /* storage unavailable */
-}
+let invertMouse = settings.invertMouse;
 function mousePitch(dx: number, dy: number): number {
   return -(dx + dy) * MOUSE_SENS * (invertMouse ? -1 : 1);
 }
 /** mouse movement since the last rendered frame (px), for the log */
 const mouseFrame = { dx: 0, dy: 0, input: [] as string[] };
 
-function newJump() {
-  jumpNo++;
-  seed = (jumpNo * 7919 + 13) >>> 0;
-  const r = new Rng(seed);
-  wind = Math.round(r.range(-1.5, 2.0) * 10) / 10;
+function pickWind(r: Rng): number {
+  if (settings.windMode === 'calm') return 0;
+  if (settings.windMode === 'fixed') return Math.round(settings.windValue * 10) / 10;
+  return Math.round(r.range(-1.5, 2.0) * 10) / 10;
+}
+
+/** a fresh jump at the gate, keeping the current wind (used for gate changes and hill loads) */
+function resetSim() {
   sim = new JumpSim(hill, { gateS: designed.gates[gate - 1], wind, seed });
   world.setGate(designed.gates[gate - 1]);
   resultShownAt = -1;
@@ -94,8 +126,15 @@ function newJump() {
   startLog();
 }
 
+function newJump() {
+  jumpNo++;
+  seed = (jumpNo * 7919 + 13) >>> 0;
+  wind = pickWind(new Rng(seed));
+  resetSim();
+}
+
 function startLog() {
-  logger.start({ hill: hill.spec.name, seed, wind, gate, gateS: designed.gates[gate - 1], mouseSens: MOUSE_SENS });
+  logger.start({ hill: hill.spec.name, hillId: def.id, seed, wind, gate, gateS: designed.gates[gate - 1], mouseSens: MOUSE_SENS });
 }
 
 // ------------------------------------------------------------------ input
@@ -103,6 +142,7 @@ const pending = { primary: false, secondary: false, pitch: 0 };
 const keys = new Set<string>();
 
 canvas.addEventListener('mousedown', (e) => {
+  if (menu.isOpen) return;
   if (document.pointerLockElement !== canvas) {
     try {
       const p = canvas.requestPointerLock() as unknown as Promise<void> | undefined;
@@ -119,6 +159,7 @@ canvas.addEventListener(
   'wheel',
   (e) => {
     e.preventDefault();
+    if (menu.isOpen) return;
     zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoom * Math.exp(e.deltaY * 0.001)));
     saveCam();
   },
@@ -133,16 +174,19 @@ document.addEventListener('mousemove', (e) => {
 });
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
+  if (e.code === 'Escape' || e.code === 'KeyP') {
+    if (menu.isOpen) menu.back();
+    else openPause();
+    return;
+  }
+  if (menu.isOpen) return;
   keys.add(e.code);
   mouseFrame.input.push(e.code);
   if (e.code === 'KeyL') logger.download();
   if (e.code === 'KeyI') {
     invertMouse = !invertMouse;
-    try {
-      localStorage.setItem('sj-invert', invertMouse ? '1' : '0');
-    } catch {
-      /* storage unavailable */
-    }
+    settings.invertMouse = invertMouse;
+    saveSettings(settings);
     hud.flash(invertMouse ? 'Mysz odwrócona: w górę = do przodu' : 'Mysz: w górę = do tyłu');
     eventT = performance.now();
   }
@@ -166,11 +210,7 @@ window.addEventListener('keyup', (e) => keys.delete(e.code));
 function changeGate(d: number) {
   gate = Math.max(1, Math.min(designed.gates.length, gate + d));
   saveCam();
-  sim = new JumpSim(hill, { gateS: designed.gates[gate - 1], wind, seed });
-  world.setGate(designed.gates[gate - 1]);
-  camInit = false;
-  prevSnap = null;
-  startLog();
+  resetSim();
 }
 
 function press(which: 'primary' | 'secondary') {
@@ -284,7 +324,7 @@ let acc = 0, last = performance.now();
 function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  acc += dt;
+  acc = menu.isOpen ? 0 : acc + dt;
   while (acc >= DT) {
     let pitch = pending.pitch;
     if (keys.has('ArrowUp')) pitch += 45 * DT * (invertMouse ? -1 : 1);
@@ -313,23 +353,40 @@ function frame(now: number) {
   updateCamera(dt);
   logFrame(dt);
 
-  hud.info(hill.spec.name, hill.spec.w, hill.spec.hs, gate, designed.gates.length, wind, CAM_NAMES[camMode]);
+  hud.info(hill.spec.name, hill.spec.w, hill.spec.hs, gate, designed.gates.length, wind, CAM_NAMES[camMode], recordsNow());
   hud.speed(sim.phase === 'gate' ? null : sim.speed() * 3.6, sim.takeoff?.speed ? sim.takeoff.speed * 3.6 : null);
   hud.balance(sim.phase === 'flight' && !sim.prepKind && sim.crashing === 'none' ? sim.aoa : null, AOA_BALANCE);
   hud.hint(
     sim.phase === 'gate'
-      ? 'Kliknij lub spacja: start · ↑/↓: zmiana belki · C: zmiana kamery · kółko: zoom'
+      ? 'Kliknij lub spacja: start · ↑/↓: zmiana belki · C: zmiana kamery · kółko: zoom · Esc: menu'
       : sim.phase === 'inrun'
         ? 'Kliknij na progu, żeby się wybić'
         : sim.phase === 'flight'
           ? (invertMouse ? 'Mysz w górę/prawo: do przodu' : 'Mysz w górę/lewo: do tyłu') + ' · trzymaj znacznik w zielonym · LPM: telemark · PPM lub oba: dwie nogi · I: odwróć mysz · C: zmiana kamery · kółko: zoom'
-          : '',
+          : 'Esc: menu',
   );
   if (sim.result && resultShownAt < 0 && (sim.phase === 'done' || sim.phaseT > 1.2)) {
     resultShownAt = now;
-    const score = scoreJump(sim.result, hill.spec.w, hill.spec.pointsPerMeter, seed);
-    hud.showResult(sim.result, score, hill.spec.hs);
-    logger.setResult(sim.result, score);
+    const r = sim.result;
+    const score = scoreJump(r, hill.spec.w, hill.spec.pointsPerMeter, seed);
+    let rec = '';
+    if (r.fall === 'none') {
+      const cfg = { hill: def.id, gate, wind: windBand(wind).id };
+      const place = records.add(
+        { hill: def.id, gate, wind, distance: r.distance, points: score.total, landing: r.touch ? 'touch' : r.landing, date: localStamp() },
+        cfg,
+      );
+      const hillPlace = records.top({ hill: def.id }, 1)[0]?.distance === r.distance && place === 1;
+      rec = hillPlace
+        ? 'Rekord skoczni!'
+        : place === 1
+          ? `Rekord: belka ${gate}, wiatr ${windBand(wind).label}`
+          : place <= 10
+            ? `${place}. miejsce dla belki ${gate} i tego wiatru`
+            : '';
+    }
+    hud.showResult(r, score, hill.spec.hs, rec);
+    logger.setResult(r, score);
   }
   renderer.render(world.scene, camera);
   requestAnimationFrame(frame);
@@ -368,8 +425,55 @@ function logFrame(dt: number) {
   mouseFrame.input.length = 0;
 }
 
+/** records shown in the HUD: this gate and this jump's wind band, and the whole hill (cached per jump) */
+let recCache: { key: string; v: { cfg: number | null; hill: number | null } } = { key: '', v: { cfg: null, hill: null } };
+function recordsNow() {
+  const key = `${def.id}|${gate}|${windBand(wind).id}|${records.all().length}`;
+  if (recCache.key !== key) {
+    const cfg = records.best({ hill: def.id, gate, wind: windBand(wind).id });
+    const all = records.best({ hill: def.id });
+    recCache = { key, v: { cfg: cfg?.distance ?? null, hill: all?.distance ?? null } };
+  }
+  return recCache.v;
+}
+
+function openPause() {
+  if (document.pointerLockElement) document.exitPointerLock();
+  menu.open(inTraining ? 'pause' : 'main');
+}
+
+const menu = new Menu({
+  settings,
+  records,
+  hills: HILLS,
+  gateCount: () => GATE_COUNT,
+  defaultGate: () => DEFAULT_GATE,
+  gateOf,
+  selectHill: (id) => {
+    if (id !== def.id) {
+      inTraining = false;
+      loadHill(id);
+    }
+  },
+  setGate: (g) => {
+    gate = g;
+    saveCam();
+    resetSim();
+  },
+  changed: () => saveSettings(settings),
+  start: () => {
+    inTraining = true;
+    menu.close();
+    newJump();
+  },
+  resume: () => menu.close(),
+  canResume: () => inTraining,
+});
+
+loadHill(settings.hill);
 newJump();
+menu.open('main');
 requestAnimationFrame(frame);
 
 // dev console access for testing: game.sim, game.press('primary')
-if (import.meta.env.DEV) (window as unknown as { game: unknown }).game = { get sim() { return sim; }, press, pending, world, camera, THREE };
+if (import.meta.env.DEV) (window as unknown as { game: unknown }).game = { get sim() { return sim; }, get world() { return world; }, press, pending, camera, THREE, menu };
