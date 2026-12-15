@@ -155,6 +155,11 @@ describe('landing', () => {
 });
 
 describe('scoring', () => {
+  it('flying hills: K = 120 points, 1.2 per metre', () => {
+    const { res } = play(0.03);
+    expect(scoreJump({ ...res, distance: 235 }, 225, 1.2, 1, 120).distancePoints).toBe(132);
+  });
+
   it('K = 60 distance points, three middle style marks', () => {
     const { res } = play(0.03);
     const sc = scoreJump({ ...res, distance: 120 }, 120, 1.8, 1);

@@ -9,7 +9,10 @@ and wind band. Physics from published measurements.
 - **Flight:** point mass in the vertical plane of the hill axis. Lift and drag come from Müller's
   wind-tunnel fits L(α), D(α) (Fig. 5a). Mass 65 kg, ρ 1.15, constant for every jump.
 - **Hills:** Park City K120 (real profile) and two fictional hills generated from the norm
-  (`specFromNorm`): Jodłowa K90 / HS100 and Granitowa K125 / HS139.
+  (`specFromNorm`): Jodłowa K90 / HS100 and Granitowa K125 / HS139 (arena look), plus the ski
+  flying hill Wielka Turnia K225 / HS250: the norm's shapes, with h/n 0.64 and a 11.5° table chosen
+  by simulation (the norm's program excludes flying hills): v0 ~105 km/h, ~7.4 s to K. Flying hill
+  scoring: K = 120 points, 1.2 per metre.
 - **Records:** every landed jump is stored in the browser (localStorage) and ranked by hill, gate
   and wind band (calm = ±0.5 m/s); shown in Training → Rekordy and in the HUD while jumping.
 

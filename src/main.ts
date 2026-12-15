@@ -368,7 +368,7 @@ function frame(now: number) {
   if (sim.result && resultShownAt < 0 && (sim.phase === 'done' || sim.phaseT > 1.2)) {
     resultShownAt = now;
     const r = sim.result;
-    const score = scoreJump(r, hill.spec.w, hill.spec.pointsPerMeter, seed);
+    const score = scoreJump(r, hill.spec.w, hill.spec.pointsPerMeter, seed, hill.spec.kPoints ?? 60);
     let rec = '';
     if (r.fall === 'none') {
       const cfg = { hill: def.id, gate, wind: windBand(wind).id };

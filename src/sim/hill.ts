@@ -43,6 +43,8 @@ export interface HillSpec {
   t: number;
   s: number;
   pointsPerMeter: number;
+  /** points for a jump to K: 60, on flying hills 120 */
+  kPoints?: number;
   /** friction angle of the inrun track (deg): 1 ice/ceramic, 3 snow */
   inrunFrictionDeg: number;
 }
@@ -108,7 +110,7 @@ function withArcLength(pts: Omit<PPoint, 's'>[]): PPoint[] {
  * Builds the profile. `inrunStraight` is the length of the straight part above E1; the caller trims it
  * once the gates are known (see design.ts).
  */
-export function buildHill(spec: HillSpec, inrunStraight = 90): Hill {
+export function buildHill(spec: HillSpec, inrunStraight = 160): Hill {
   const alpha = spec.alpha * DEG;
   const gamma = spec.gamma * DEG;
   const beta = spec.beta * DEG;
@@ -288,9 +290,9 @@ export function landingAtDistance(hill: Hill, d: number): PPoint | null {
  * landing angles, K/P/L points, HS = w / 0.9, and the radii from the centrifugal limits.
  * Rules the norm only describes in words (beta, rL) are set as validated on Park City K120.
  */
-export function specFromNorm(name: string, w: number, opts: { hn?: number; gamma?: number } = {}): HillSpec {
+export function specFromNorm(name: string, w: number, opts: { hn?: number; gamma?: number; alpha?: number; hs?: number } = {}): HillSpec {
   const G = 9.81;
-  const hs = Math.round(w / 0.9);
+  const hs = opts.hs ?? Math.round(w / 0.9);
   const hnLo = w / 800 + 0.4, hnHi = w / 1000 + 0.48;
   const hn = opts.hn ?? (hnLo + hnHi) / 2;
   const v0e = 19.2 + 0.053 * w;
@@ -316,7 +318,7 @@ export function specFromNorm(name: string, w: number, opts: { hn?: number; gamma
     name,
     w,
     hs,
-    alpha: w / 30 + 7.4,
+    alpha: opts.alpha ?? w / 30 + 7.4,
     gamma: opts.gamma ?? (w >= 90 ? 35 : 33),
     beta,
     betaP,
@@ -330,8 +332,9 @@ export function specFromNorm(name: string, w: number, opts: { hn?: number; gamma
     r2: ((v0e + 3) * (v0e + 3)) / (0.8 * G),
     t: 0.25 * v0e,
     s: 0.02 * w + 0.6,
-    // FIS metre value: 2.0 on normal hills, 1.8 on large hills (HS 110+)
-    pointsPerMeter: hs >= 110 ? 1.8 : 2.0,
+    // FIS metre value: 2.0 on normal hills, 1.8 on large hills (HS 110+), 1.2 on flying hills (HS 185+)
+    pointsPerMeter: hs >= 185 ? 1.2 : hs >= 110 ? 1.8 : 2.0,
+    kPoints: hs >= 185 ? 120 : 60,
     inrunFrictionDeg: 1,
   };
 }

@@ -14,7 +14,7 @@ export interface Score {
   deductions: { label: string; value: number }[];
 }
 
-export function scoreJump(res: JumpResult, k: number, pointsPerMeter: number, seed: number): Score {
+export function scoreJump(res: JumpResult, k: number, pointsPerMeter: number, seed: number, kPoints = 60): Score {
   const deductions: { label: string; value: number }[] = [];
   const add = (label: string, value: number) => {
     if (value > 0.05) deductions.push({ label, value: Math.round(value * 2) / 2 });
@@ -38,7 +38,7 @@ export function scoreJump(res: JumpResult, k: number, pointsPerMeter: number, se
   });
   if (hi === lo) lo = (hi + 1) % 5;
   const stylePoints = judges.reduce((a, j, i) => (i === hi || i === lo ? a : a + j), 0);
-  const distancePoints = Math.max(0, 60 + (res.distance - k) * pointsPerMeter);
+  const distancePoints = Math.max(0, kPoints + (res.distance - k) * pointsPerMeter);
   return {
     distancePoints,
     judges,

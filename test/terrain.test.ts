@@ -11,13 +11,14 @@ describe.each(HILLS)('hill $id', (def) => {
   it('K and HS land at their distances, outrun within the FIS 88 m limit', () => {
     expect(distanceOf(hill.K.x, hill.K.z)).toBeCloseTo(def.spec.w, 0);
     expect(distanceOf(hill.L.x, hill.L.z)).toBeCloseTo(def.spec.hs, 0);
-    expect(hill.U.z).toBeGreaterThan(-88);
+    // the 88 m limit is for normal and large hills; flying hills (HS 185+) are a class of their own
+    if (def.spec.hs < 185) expect(hill.U.z).toBeGreaterThan(-88);
     expect(def.spec.betaP).toBeLessThanOrEqual(38);
   });
 
   it('a realistic takeoff speed lands the design jump on K, a perfect jump near HS', () => {
     expect(D.v0 * 3.6).toBeGreaterThan(80);
-    expect(D.v0 * 3.6).toBeLessThan(100);
+    expect(D.v0 * 3.6).toBeLessThan(def.spec.hs >= 185 ? 108 : 100);
     const best = autopilotDistance(hill, D.v0, 2.8, 29);
     expect(best).toBeGreaterThan(def.spec.w + 3);
     expect(best).toBeLessThan(def.spec.hs + 6);
