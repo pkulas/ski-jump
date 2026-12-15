@@ -25,7 +25,7 @@ describe.each(HILLS)('hill $id', (def) => {
 
   it('terrain stays below the inrun track and the landing hill along the axis', () => {
     const flat = () => 0;
-    for (const p of hill.inrun) expect(terrainHeight(hill, p.x, 0, flat)).toBeLessThan(p.z - 2);
-    for (const p of hill.landing) expect(terrainHeight(hill, p.x, 0, flat)).toBeLessThan(p.z);
+    for (const p of hill.inrun) expect(terrainHeight(hill, p.x, 0, flat, def.venue)).toBeLessThan(p.z - 2);
+    for (const p of hill.landing) expect(terrainHeight(hill, p.x, 0, flat, def.venue)).toBeLessThan(p.z);
   });
 });

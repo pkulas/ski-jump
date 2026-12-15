@@ -52,7 +52,7 @@ function loadHill(id: string) {
     world.scene.remove(jumper.root);
     disposeScene(world.scene);
   }
-  world = new World(hill, designed.gates);
+  world = new World(hill, designed.gates, def.venue ?? 'classic');
   world.scene.add(jumper.root);
   gate = gateOf(def.id);
   resetSim();

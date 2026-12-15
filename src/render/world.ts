@@ -2,6 +2,10 @@
 import * as THREE from 'three';
 import { Hill, PPoint, distanceOf, landingAtDistance, landingAtX } from '../sim/hill';
 import { Rng } from '../sim/rng';
+import { buildArena } from './arena';
+
+/** Look of the venue: a classic hill in the forest, or a modern stadium ("arena"). */
+export type Venue = 'classic' | 'arena';
 
 const SNOW = new THREE.Color(0xf3f7fb);
 
@@ -27,14 +31,18 @@ function inrunZAtX(hill: Hill, x: number): number {
   return P[lo].z + ((x - P[lo].x) / (P[hi].x - P[lo].x)) * (P[hi].z - P[lo].z);
 }
 
-export function terrainHeight(hill: Hill, x: number, lat: number, noise: (x: number, y: number) => number): number {
+export function terrainHeight(hill: Hill, x: number, lat: number, noise: (x: number, y: number) => number, venue: Venue = 'classic'): number {
   const s = hill.spec.s;
   let base: number;
-  // under the inrun: a 27 deg slope, but always well below the track (the inrun curve dips under that line)
-  if (x < 0) base = Math.min(-s + -x * Math.tan(27 * (Math.PI / 180)) - 0.6, inrunZAtX(hill, x) - 2.5);
+  // under the inrun: a slope (gentler in the arena, so the inrun stands high on its truss), but always
+  // well below the track (the inrun curve dips under that line)
+  const slope = venue === 'arena' ? 14 : 27;
+  if (x < 0) base = Math.min(-s + -x * Math.tan(slope * (Math.PI / 180)) - 0.6, inrunZAtX(hill, x) - 2.5);
   else base = landingAtX(hill, x).z - 0.8;
   const hw = hillHalfWidth(hill, Math.max(0, x)) + 3;
   const out = Math.max(0, Math.abs(lat) - hw);
+  // arena: flat ground for the stands beside the outrun (far side)
+  if (venue === 'arena' && lat < 0 && x > hill.U.x - 45) return base + Math.min(out, 30) * 0.02 + Math.max(0, out - 30) * 0.3;
   // the hill sits in a valley: slopes rise on both sides
   return base + out * 0.32 + Math.min(1, out / 25) * noise(x * 0.02, lat * 0.02) * 9;
 }
@@ -75,16 +83,22 @@ export class World {
   private hill: Hill;
   private gateBar!: THREE.Mesh;
   private noise!: (x: number, y: number) => number;
+  private venue: Venue;
+  private sunOffset: THREE.Vector3;
 
-  constructor(hill: Hill, gateS: number[]) {
+  constructor(hill: Hill, gateS: number[], venue: Venue = 'classic') {
     this.hill = hill;
+    this.venue = venue;
+    const arena = venue === 'arena';
+    // arena: low, warm afternoon sun
+    this.sunOffset = arena ? new THREE.Vector3(-60, 58, 40) : new THREE.Vector3(-40, 70, 45);
     const s = this.scene;
     const fogColor = new THREE.Color(0xc9d9ea);
     s.fog = new THREE.Fog(fogColor, 160, 900);
     s.add(this.sky());
 
     s.add(new THREE.HemisphereLight(0xcfe4ff, 0xe8eef5, 1.25));
-    this.sun = new THREE.DirectionalLight(0xfff1dc, 2.4);
+    this.sun = new THREE.DirectionalLight(arena ? 0xfff0dc : 0xfff1dc, arena ? 2.6 : 2.4);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     const sc = this.sun.shadow.camera;
@@ -105,7 +119,8 @@ export class World {
     s.add(this.inrunStructure(gateS, noise));
     s.add(this.forest(noise));
     s.add(this.mountains());
-    s.add(this.judgeTower(noise));
+    if (arena) s.add(buildArena(hill, (x, lat) => this.groundAt(x, lat), (x) => hillHalfWidth(hill, x)));
+    else s.add(this.judgeTower(noise));
   }
 
   setGate(gateS: number) {
@@ -115,13 +130,13 @@ export class World {
 
   /** terrain height at (x, lateral) — used to keep the camera above ground */
   groundAt(x: number, lat: number): number {
-    return terrainHeight(this.hill, x, lat, this.noise);
+    return terrainHeight(this.hill, x, lat, this.noise, this.venue);
   }
 
   /** keep the shadow frustum on the jumper */
   followSun(target: THREE.Vector3) {
     // move the shadow camera in whole shadow-map texels, or shadow edges shimmer as it follows the jumper
-    const off = new THREE.Vector3(-40, 70, 45);
+    const off = this.sunOffset.clone();
     const zA = off.clone().normalize();
     const xA = new THREE.Vector3(0, 1, 0).cross(zA).normalize();
     const yA = zA.clone().cross(xA);
@@ -141,7 +156,11 @@ export class World {
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
-      uniforms: { top: { value: new THREE.Color(0x3f78c4) }, mid: { value: new THREE.Color(0xa9c9ec) }, low: { value: new THREE.Color(0xe7eef6) } },
+      uniforms: {
+        top: { value: new THREE.Color(0x3f78c4) },
+        mid: { value: new THREE.Color(this.venue === 'arena' ? 0xb6d0ea : 0xa9c9ec) },
+        low: { value: new THREE.Color(this.venue === 'arena' ? 0xf1e9e0 : 0xe7eef6) },
+      },
       vertexShader: 'varying vec3 vp; void main(){ vp = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       fragmentShader:
         'uniform vec3 top; uniform vec3 mid; uniform vec3 low; varying vec3 vp; void main(){ float h = vp.y; vec3 c = h > 0.08 ? mix(mid, top, smoothstep(0.08, 0.6, h)) : mix(low, mid, smoothstep(-0.05, 0.08, h)); gl_FragColor = vec4(c, 1.0); }',
@@ -160,8 +179,9 @@ export class World {
     for (let i = 0; i < pos.count; i++) {
       const u = pos.getX(i) + 0.5, v = pos.getY(i) + 0.5;
       const x = x0 + u * (x1 - x0);
-      const lat = (v - 0.5) * 440;
-      const y = terrainHeight(h, x, lat, noise);
+      // v runs toward -z so the triangles face up (with +z they faced down and the terrain was invisible from above)
+      const lat = (0.5 - v) * 440;
+      const y = terrainHeight(h, x, lat, noise, this.venue);
       pos.setXYZ(i, x, y, lat);
       const c = snowA.clone().lerp(snowB, Math.min(1, Math.abs(noise(x * 0.08, lat * 0.08)) * 2));
       c.toArray(col, i * 3);
@@ -260,7 +280,9 @@ export class World {
       grp.add(ht);
     }
     // side boards along the landing area
-    const boardMat = new THREE.MeshStandardMaterial({ color: 0x2b4f8f, roughness: 0.6 });
+    const arena = this.venue === 'arena';
+    const boardMat = new THREE.MeshStandardMaterial({ color: arena ? 0xdfe5ec : 0x2b4f8f, roughness: 0.6 });
+    const ledMat = new THREE.MeshStandardMaterial({ color: 0x9fe8ff, emissive: 0x5fd4ff, emissiveIntensity: 1.2 });
     for (let d = 40; d <= hs + 20; d += 2) {
       const p = landingAtDistance(h, d);
       if (!p) continue;
@@ -270,6 +292,11 @@ export class World {
         b.rotation.z = -p.a;
         b.castShadow = true;
         grp.add(b);
+        if (arena) {
+          const led = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.06, 0.1), ledMat);
+          led.position.set(0, 0.42, 0);
+          b.add(led);
+        }
       }
     }
     return grp;
@@ -298,7 +325,7 @@ export class World {
       slab.receiveShadow = true;
       grp.add(slab);
     }
-    for (let s = 2; s < h.inrun[h.inrun.length - 1].s - 1; s += 7) {
+    for (let s = 2; this.venue === 'classic' && s < h.inrun[h.inrun.length - 1].s - 1; s += 7) {
       const p = h.inrun.find((q) => q.s >= s)!;
       const ground = terrainHeight(h, p.x, 0, noise);
       const height = p.z - 0.4 - ground;
@@ -323,8 +350,9 @@ export class World {
     this.gateBar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 3.5, 8), new THREE.MeshStandardMaterial({ color: 0xf2c12e, metalness: 0.3, roughness: 0.4 }));
     this.gateBar.rotation.x = Math.PI / 2;
     grp.add(this.gateBar);
-    // start hut at the top
+    // start hut at the top (the arena has a glass cabin instead)
     const top = h.inrun[0];
+    if (this.venue === 'classic') {
     const hut = new THREE.Mesh(new THREE.BoxGeometry(5, 3.2, 6), new THREE.MeshStandardMaterial({ color: 0x7a4a2c, roughness: 0.8 }));
     hut.position.set(top.x - 2, top.z + 1.4, 0);
     hut.castShadow = true;
@@ -332,6 +360,7 @@ export class World {
     const roof = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.3, 6.6), new THREE.MeshStandardMaterial({ color: 0x3b3f45 }));
     roof.position.set(top.x - 2, top.z + 3.1, 0);
     grp.add(roof);
+    }
     // takeoff edge: dark lip
     const lip = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.4, 3.0), new THREE.MeshStandardMaterial({ color: 0x3a4450 }));
     lip.position.set(0.07, -0.2, 0);
@@ -358,7 +387,9 @@ export class World {
       const clear = hillHalfWidth(h, Math.max(0, x)) + 7 + (x < 0 ? 4 : 0) + (lat > 0 ? 26 : 0);
       if (Math.abs(lat) < clear) continue;
       if (noise(x * 0.03 + 5, lat * 0.03) < -0.18) continue; // clearings
-      const y = terrainHeight(h, x, lat, noise);
+      // arena: no trees on the stands' side of the outrun and around the judges' tower
+      if (this.venue === 'arena' && lat < 0 && (x > h.U.x - 60 || (x > 0.4 * h.spec.w && x < h.spec.w && lat > -hillHalfWidth(h, x) - 30))) continue;
+      const y = terrainHeight(h, x, lat, noise, this.venue);
       const ht = rng.range(7, 15);
       const wd = ht * rng.range(0.26, 0.34);
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rng.range(0, 6.28));
